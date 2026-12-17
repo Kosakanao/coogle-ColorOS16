@@ -11,7 +11,7 @@ VERSION = dict(
 )
 OUT = ROOT.parent / 'build' / f"Coogle-Companion-{VERSION['versionName']}.zip"
 PAYLOAD_REVISION = int(VERSION['companionRevision'])
-EXECUTABLE_SCRIPTS = ('boot-completed.sh', 'setup.sh', 'uninstall.sh', 'prepare-audio.sh', 'status.sh', 'post-fs-data.sh', 'late-load.sh', 'repair-play-store.sh')
+EXECUTABLE_SCRIPTS = ('boot-completed.sh', 'setup.sh', 'uninstall.sh', 'prepare-audio.sh', 'status.sh', 'post-fs-data.sh', 'late-load.sh', 'repair-play-store.sh', 'runtime-translate.sh')
 
 def payload():
     files = {}
@@ -28,13 +28,13 @@ def payload():
     for name in ('patch-audio.awk', 'prepare-audio.sh', 'status.sh', 'hotword-status.awk'):
         path = ROOT/'integration'/name
         files[name] = path.read_bytes().replace(b'\r\n', b'\n')
-    for name in ('boot-completed.sh', 'repair-play-store.sh', 'setup.sh', 'uninstall.sh', 'features.sh', 'post-fs-data.sh', 'late-load.sh', 'native-translate.sh', 'copy-google.sh', 'copy-auto.sh', 'mount-google.sh'):
+    for name in ('boot-completed.sh', 'repair-play-store.sh', 'runtime-translate.sh', 'setup.sh', 'uninstall.sh', 'features.sh', 'post-fs-data.sh', 'late-load.sh', 'native-translate.sh', 'copy-google.sh', 'copy-auto.sh', 'mount-google.sh'):
         files[name] = (ROOT/'module'/name).read_bytes().replace(b'\r\n', b'\n')
     installer = '''#!/system/bin/sh
 . "$MODPATH/copy-google.sh"
 . "$MODPATH/copy-auto.sh"
 set_perm_recursive "$MODPATH/system" 0 0 0755 0644
-for script in boot-completed.sh repair-play-store.sh setup.sh uninstall.sh prepare-audio.sh status.sh post-fs-data.sh late-load.sh; do
+for script in boot-completed.sh repair-play-store.sh runtime-translate.sh setup.sh uninstall.sh prepare-audio.sh status.sh post-fs-data.sh late-load.sh; do
     set_perm "$MODPATH/$script" 0 0 0755
 done
 for script in features.sh native-translate.sh copy-google.sh copy-auto.sh mount-google.sh patch-audio.awk hotword-status.awk; do

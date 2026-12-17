@@ -16,6 +16,24 @@ save_features() {
     printf 'hey=%s\nauto=%s\n' "$hey" "$auto" > "$1.tmp" && chmod 0600 "$1.tmp" && mv -f "$1.tmp" "$1"
 }
 
+# A module update can unpack through the metamodule's product symlink while
+# retaining the previously parked copy. Remove only an identical active
+# Coogle payload; any differing or extra payload remains a hard conflict.
+park_duplicate_translation_overlay() {
+    local active="$MODDIR/system/product/overlay/CoogleContextualSearch"
+    local parked="$MODDIR/optional/system/product/overlay/CoogleContextualSearch"
+    local active_apk="$active/CoogleContextualSearch.apk"
+    local parked_apk="$parked/CoogleContextualSearch.apk"
+    [ -e "$active" ] && [ -e "$parked" ] || return 0
+    [ -d "$active" ] && [ -d "$parked" ] || return 1
+    if [ -z "$(find "$active" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+        rmdir "$active" 2>/dev/null || return 1
+        return 0
+    fi
+    [ -f "$active_apk" ] && [ -f "$parked_apk" ] && cmp -s "$active_apk" "$parked_apk" || return 1
+    rm -f "$active_apk" && rmdir "$active" 2>/dev/null
+}
+
 # Called before mounts, or on the new module directory during installation.
 # Disabled payloads stay outside system/ so they can be restored without downloads.
 select_payload() {
@@ -23,6 +41,13 @@ select_payload() {
     active="$MODDIR/$relative"; parked="$MODDIR/optional/$relative"
     if [ "$enabled" = 1 ]; then source=$parked; target=$active
     else source=$active; target=$parked; fi
+    # A failed pre-mount transition can leave an empty directory at the old
+    # location. It carries no payload and must not block the next transition.
+    for path in "$source" "$target"; do
+        if [ -d "$path" ] && [ -z "$(find "$path" -mindepth 1 -print -quit 2>/dev/null)" ]; then
+            rmdir "$path" 2>/dev/null || return 1
+        fi
+    done
     [ -e "$source" ] || return 0
     [ ! -e "$target" ] || { echo "Component path conflict: $relative" >&2; return 1; }
     mkdir -p "${target%/*}" && mv "$source" "$target" || return 1
@@ -119,13 +144,15 @@ apply_features() {
     set -- system/product/priv-app/CoogleEnrollmentXGoogle \
         system/product/priv-app/CoogleEnrollmentYGoogle \
         system/framework/com.android.hotwordenrollment.common.util.jar \
-        system/etc/sysconfig/coogle-hotword-library.xml \
-        system/odm/etc/resourcemanager.xml
+        system/etc/sysconfig/coogle-hotword-library.xml
     select_group "$hey" "$@" || return 1
     if [ "$hey" = 1 ] && ! has_enrollment; then
         hey=0
         select_group 0 "$@" || return 1
     fi
+    # The DSP audio patch is intentionally kept parked on ColorOS 16: software
+    # hotword detection is used because the patch can deadlock OPLUS HALs.
+    select_payload 0 system/odm/etc/resourcemanager.xml || return 1
     set -- system/priv-app/AndroidAuto \
         system/etc/permissions/privapp-permissions-coogle-auto.xml \
         system/etc/sysconfig/coogle-auto.xml
@@ -134,7 +161,19 @@ apply_features() {
         auto=0
         select_group 0 "$@" || return 1
     fi
-    select_payload 1 system/product/overlay/CoogleContextualSearch || return 1
+    # Metamodules own the final mount namespace; keep the static product
+    # overlay out of their mounts and let runtime-translate.sh fabricate it
+    # after boot instead. The capability XML still loads at boot.
+    translation_enabled=1
+    metamodule=${COOGLE_METAMODULE:-/data/adb/metamodule}
+    backend=$(readlink -f "$metamodule" 2>/dev/null)
+    if [ -f "$backend/module.prop" ] && grep -Eq '^metamodule=(true|1)$' "$backend/module.prop" &&
+       [ ! -f "$backend/disable" ] && [ ! -f "$backend/remove" ] &&
+       [ ! -f /data/adb/nomount/disable ]; then
+        park_duplicate_translation_overlay || return 1
+        translation_enabled=0
+    fi
+    select_payload "$translation_enabled" system/product/overlay/CoogleContextualSearch || return 1
     # Remove empty mount directories; never remove other payloads or symlinks.
     if [ "$changed" = 1 ]; then
         find "$MODDIR/system" -depth -type d -empty -exec rmdir '{}' \; 2>/dev/null

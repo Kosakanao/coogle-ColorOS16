@@ -47,6 +47,15 @@ else
         [ ! -f "$MODDIR/translation-error" ]; then
         if [ "$is_zh" = 1 ]; then translation='✅实时翻译配置已生效'
         else translation='✅Live Translate active'; fi
+    elif grep -qx 'capability-pending' "$MODDIR/translation-error" 2>/dev/null; then
+        if [ "$is_zh" = 1 ]; then translation='⏳实时翻译能力声明待系统加载'
+        else translation='⏳Live translation capability pending module activation'; fi
+    elif grep -qx 'runtime-pending' "$MODDIR/translation-error" 2>/dev/null; then
+        if [ "$is_zh" = 1 ]; then translation='⏳实时翻译运行时覆盖待启用'
+        else translation='⏳Live translation runtime overlay pending'; fi
+    elif grep -qx 'runtime-overlay-failed' "$MODDIR/translation-error" 2>/dev/null; then
+        if [ "$is_zh" = 1 ]; then translation='⚠️实时翻译运行时覆盖失败'
+        else translation='⚠️Live translation runtime overlay failed'; fi
     elif grep -qx 'probe-failed' "$MODDIR/translation-error" 2>/dev/null; then
         if [ "$is_zh" = 1 ]; then translation='⏳实时翻译检测失败，下次启动重试'
         else translation='⏳Live Translate check failed, retry on reboot'; fi
