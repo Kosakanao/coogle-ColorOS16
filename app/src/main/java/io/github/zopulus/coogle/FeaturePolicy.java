@@ -10,7 +10,12 @@ public final class FeaturePolicy {
     // Locator/cache identifier for the camera integration.
     public static final String CAMERA_LENS="camera_lens";
     public static boolean defaultValue(String key) {
-        return NAVIGATION.equals(key) || LENS.equals(key) || GALLERY_LENS.equals(key);
+        // ColorOS 16 full-feature build: request every application feature by default.
+        // HEY_GOOGLE and ANDROID_AUTO still require the companion module to be ready.
+        return NAVIGATION.equals(key) || GMS.equals(key) || GOOGLE_ENTRY.equals(key)
+                || SEARCH_BAR.equals(key) || HEY_GOOGLE.equals(key) || LENS.equals(key)
+                || WALLET.equals(key) || QUICK_ENTRIES.equals(key)
+                || ACTION_BUTTON_LENS.equals(key) || GALLERY_LENS.equals(key);
     }
     public static boolean requiresCompanion(String key) {
         return HEY_GOOGLE.equals(key) || ANDROID_AUTO.equals(key);

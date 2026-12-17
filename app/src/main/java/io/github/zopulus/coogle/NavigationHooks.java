@@ -37,8 +37,11 @@ final class NavigationHooks {
                 companion.getDeclaredMethod("e", int.class, Context.class);
             } catch (ReflectiveOperationException renamed) {
                 NavigationBinding binding = targets.resolveNavigation();
-                if (binding == null) throw new NoSuchMethodException("Native navigation path not uniquely found");
-                installRenamed(hooks, binding);
+                if (binding != null) {
+                    installRenamed(hooks, binding);
+                    return;
+                }
+                installColorOs16(hooks, loader);
                 return;
             }
             // Only these methods change behavior. Native event handlers and dispatch remain original.
@@ -65,6 +68,62 @@ final class NavigationHooks {
             }
             hooks.info("READY three navigation gates installed; deoptimized callers=" + deoptimized);
         });
+    }
+
+    /**
+     * ColorOS 16 keeps named observers and has a different dispatch companion. Bind their live
+     * settings instead of raising the launcher's global EXP flag or overwriting secure settings.
+     */
+    private static void installColorOs16(HookInstaller hooks, ClassLoader loader) throws ReflectiveOperationException {
+        Class<?> features = target(loader, "com.android.common.config.FeatureOption");
+        Class<?> controller = target(loader, "com.android.launcher3.circlesearch.OplusHideNavHandleController");
+        Class<?> instance = target(loader, controller.getName() + "$INSTANCE");
+        Class<?> consumer = target(loader, "com.android.quickstep.inputconsumers.OplusCuiInputConsumer");
+        Class<?> companion = target(loader, consumer.getName() + "$Companion");
+        Class<?> listener = target(loader, consumer.getName() + "$mGestureDetector$1");
+        Class<?> service = target(loader, "com.android.quickstep.OplusBaseTouchInteractionService");
+        Class<?> observer = target(loader, "com.oplus.quickstep.navigation.NavigationController");
+        GateBinding navigation = GateBinding.bind(observer.getDeclaredField("INSTANCE"), List.of(
+                observer.getDeclaredMethod("isSwipeSideGesture"),
+                observer.getDeclaredMethod("isGestureNavbarHidden"),
+                observer.getDeclaredMethod("isCircleToSearchGestureEnable")));
+        Class<?> nativeSettings = target(loader, "com.oplus.quickstep.common.settingsvalue.NavigationSettingsValueProxy");
+        // The raw DEX names this holder Companion; JADX's Kotlin alias is INSTANCE.
+        Class<?> nativeSettingsHolder = target(loader, nativeSettings.getName() + "$Companion");
+        // Preflight the entire inspected path before installing any behavioral hooks.
+        Method circle = booleanMethod(features, "isSupportCircleToSearch");
+        Method hidden = booleanMethod(features, "isSupportCircleToSearchNavbarHidden");
+        // ColorOS 16 calls an instance companion method; newer optimized builds make it static.
+        Method supported = instance.getDeclaredMethod("isSupportCircleToSearchHandle");
+        if (supported.getReturnType() != boolean.class || Modifier.isNative(supported.getModifiers())
+                || Modifier.isAbstract(supported.getModifiers()))
+            throw new NoSuchMethodException("Incompatible native navigation handle gate");
+        controller.getDeclaredMethod("init");
+        companion.getDeclaredMethod("e", int.class, Context.class);
+        hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+        hooks.install(hidden, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+        try {
+            Method gemini = booleanMethod(features, "isSupportGemini");
+            hooks.install(gemini, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
+        } catch (NoSuchMethodException ignored) {}
+        installSupportGate(hooks, supported, navigation);
+        int deoptimized = hooks.deoptimizeCallers(controller, "init", "onChange", "isEducationNeeded", "isEducationShowing",
+                        "isHandleShowing", "cancelEducation", "showEducation", "isSupportCircleToSearchHandle", "c")
+                + hooks.deoptimizeCallers(consumer, "n", "onMotionEvent")
+                + hooks.deoptimizeCallers(companion, "a", "e", "canTriggerCui", "startService")
+                + hooks.deoptimizeCallers(listener, "onShowPress", "onLongPress", "onScroll")
+                + hooks.deoptimizeCallers(service, "onCreate")
+                // The native observer defaults to the feature gate when no setting is saved.
+                + hooks.deoptimizeCallers(nativeSettings, "getCircleToSearchGestureState")
+                + hooks.deoptimizeCallers(nativeSettingsHolder, "getCircleToSearchGestureState");
+        for (Constructor<?> ctor : controller.getDeclaredConstructors()) {
+            if (!Modifier.isNative(ctor.getModifiers()) && hooks.deoptimize(ctor)) deoptimized++;
+        }
+        for (Method method : observer.getDeclaredMethods()) {
+            if (!Modifier.isAbstract(method.getModifiers()) && !Modifier.isNative(method.getModifiers())
+                    && hooks.deoptimize(method)) deoptimized++;
+        }
+        hooks.info("READY ColorOS 16 named navigation gates installed; deoptimized callers=" + deoptimized);
     }
 
     private static void installRenamed(HookInstaller hooks, NavigationBinding binding) {

@@ -5,6 +5,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.content.res.Resources;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Locale;
 
 /** Replace the scanner's resources and Intent while preserving native key handling and animation. */
@@ -15,89 +18,126 @@ final class ActionButtonLensHooks {
     private Locale cachedLocale;
     private int colorId, tabId;
     private volatile boolean ready;
+    private volatile boolean iconless;
 
     static void install(HookInstaller hooks, ClassLoader loader, String apk, String dataDir) {
         if (!FeatureConfig.enabled(FeaturePolicy.ACTION_BUTTON_LENS)) return;
         hooks.runAtomic("ACTION LENS incompatible; original scanner retained", () -> {
             try (AppDexTargets targets = new AppDexTargets(loader, apk, dataDir)) {
-                var found = targets.resolve(ActionButtonLensBinding.CACHE_FEATURE);
-                if (found.isEmpty()) { hooks.info("ACTION LENS skip: native binding not unique"); return; }
-                var binding = new ActionButtonLensBinding(found);
                 var state = new ActionButtonLensHooks();
-                hooks.install(binding.shortPress, chain -> {
-                    if (!ActionButtonLensBinding.matchesShortPress((Intent) chain.getArg(0), (String) chain.getArg(1))
-                            || !state.enabled()) return chain.proceed();
-                    try {
-                        Context host = binding.context(chain.getThisObject());
-                        if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
-                        binding.showHint(host, R.drawable.action_lens_tab, state.string(host, R.string.action_lens_hint));
-                        return null;
-                    } catch (ReflectiveOperationException failure) {
-                        hooks.error("ACTION LENS native hint unavailable; original service retained", failure);
-                        return chain.proceed();
-                    }
-                });
-                int ownerIndex = binding.remoteLaunch ? 2 : 0;
-                hooks.install(binding.availability, chain -> {
-                    String owner = (String) chain.getArg(ownerIndex);
-                    if (!ActionButtonLensBinding.SCANNER.equals(owner) || !state.enabled()) return chain.proceed();
-                    Context host = (Context) chain.getArg(binding.remoteLaunch ? 0 : 2);
-                    if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
-                    Object[] args = chain.getArgs().toArray();
-                    args[ownerIndex] = ActionButtonLensLaunch.PACKAGE;
-                    // Native code still checks the selected user's installation and hidden-app state.
-                    return chain.proceed(args);
-                });
+                var found = targets.resolve(ActionButtonLensBinding.CACHE_FEATURE);
+                if (!found.isEmpty()) {
+                    installScanner(hooks, found, state);
+                } else {
+                    found = targets.resolve(ActionButtonLensBinding.CACHE_FEATURE_16);
+                    if (found.isEmpty()) { hooks.info("ACTION LENS skip: native binding not unique"); return; }
+                    installKeyMagic(hooks, found.get(0), state);
+                }
                 hooks.install(HookInstaller.target(loader, "com.oplus.gesture.GestureApplication").getDeclaredMethod("onCreate"), chain -> {
                     Object result = chain.proceed();
                     try { state.prepare((Application) chain.getThisObject()); }
                     catch (Exception failure) { hooks.error("ACTION LENS resources unavailable; scanner retained", failure); }
                     return result;
                 });
-                hooks.install(binding.label, chain -> state.enabled() && chain.getThisObject() instanceof Context host
-                        && ActionButtonLensLaunch.availableEntry(host) != null
-                        ? state.string(host, R.string.action_lens_label) : chain.proceed());
-                hooks.install(Resources.class.getDeclaredMethod("getDrawableForDensity", int.class, int.class, Resources.Theme.class), chain -> {
-                    if (!state.ready) return chain.proceed();
-                    int id = (int) chain.getArg(0);
-                    if (id != state.colorId && id != state.tabId) return chain.proceed();
-                    Resources resources = (Resources) chain.getThisObject();
-                    if (resources == state.moduleResources || !state.enabled()
-                            || !ActionButtonLensBinding.PACKAGE.equals(resources.getResourcePackageName(id))) {
-                        return chain.proceed();
-                    }
-                    if (ActionButtonLensLaunch.availableEntry(state.hostContext) == null) return chain.proceed();
-                    int replacement = id == state.colorId ? R.drawable.action_lens_color : R.drawable.action_lens_tab;
-                    return state.moduleResources.getDrawableForDensity(replacement, (int) chain.getArg(1), null);
-                });
-                int intentIndex = binding.remoteLaunch ? 1 : 0;
-                hooks.install(binding.launch, chain -> {
-                    Intent intent = (Intent) chain.getArg(intentIndex);
-                    if (intent == null || !state.enabled()) return chain.proceed();
-                    Context context;
-                    if (binding.remoteLaunch) {
-                        if (!ActionButtonLensBinding.matchesRemote(intent)) return chain.proceed();
-                        context = (Context) chain.getArg(0);
-                    } else {
-                        if (!ActionButtonLensBinding.SCENE.equals(chain.getArg(1))
-                                || !ActionButtonLensBinding.SCANNER.equals(chain.getArg(2))
-                                || !ActionButtonLensBinding.ACTION.equals(intent.getAction())) return chain.proceed();
-                        context = binding.context(chain.getThisObject());
-                    }
-                    Intent lens = ActionButtonLensLaunch.destination(intent, context);
-                    if (lens == null) return chain.proceed();
-                    Object[] args = chain.getArgs().toArray();
-                    args[intentIndex] = lens;
-                    if (!binding.remoteLaunch) args[2] = ActionButtonLensLaunch.PACKAGE;
-                    return chain.proceed(args);
-                });
-                for (int i = 6; i < found.size(); i++) hooks.deoptimize(found.get(i));
-                hooks.info("ACTION LENS native scanner destination and resources installed");
             }
         });
     }
 
+    /** 17: the whole scanner presentation is re-themed and the destination intent rewritten. */
+    private static void installScanner(HookInstaller hooks, List<Method> found,
+            ActionButtonLensHooks state) throws ReflectiveOperationException {
+        var binding = new ActionButtonLensBinding(found);
+        hooks.install(binding.shortPress, chain -> {
+            if (!ActionButtonLensBinding.matchesShortPress((Intent) chain.getArg(0), (String) chain.getArg(1))
+                    || !state.enabled()) return chain.proceed();
+            try {
+                Context host = binding.context(chain.getThisObject());
+                if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
+                binding.showHint(host, R.drawable.action_lens_tab, state.string(host, R.string.action_lens_hint));
+                return null;
+            } catch (ReflectiveOperationException failure) {
+                hooks.error("ACTION LENS native hint unavailable; original service retained", failure);
+                return chain.proceed();
+            }
+        });
+        int ownerIndex = binding.remoteLaunch ? 2 : 0;
+        hooks.install(binding.availability, chain -> {
+            String owner = (String) chain.getArg(ownerIndex);
+            if (!ActionButtonLensBinding.SCANNER.equals(owner) || !state.enabled()) return chain.proceed();
+            Context host = (Context) chain.getArg(binding.remoteLaunch ? 0 : 2);
+            if (ActionButtonLensLaunch.availableEntry(host) == null) return chain.proceed();
+            Object[] args = chain.getArgs().toArray();
+            args[ownerIndex] = ActionButtonLensLaunch.PACKAGE;
+            // Native code still checks the selected user's installation and hidden-app state.
+            return chain.proceed(args);
+        });
+        hooks.install(binding.label, chain -> state.enabled() && chain.getThisObject() instanceof Context host
+                && ActionButtonLensLaunch.availableEntry(host) != null
+                ? state.string(host, R.string.action_lens_label) : chain.proceed());
+        hooks.install(Resources.class.getDeclaredMethod("getDrawableForDensity", int.class, int.class, Resources.Theme.class), chain -> {
+            if (!state.ready) return chain.proceed();
+            int id = (int) chain.getArg(0);
+            if (id != state.colorId && id != state.tabId) return chain.proceed();
+            Resources resources = (Resources) chain.getThisObject();
+            if (resources == state.moduleResources || !state.enabled()
+                    || !ActionButtonLensBinding.PACKAGE.equals(resources.getResourcePackageName(id))) {
+                return chain.proceed();
+            }
+            if (ActionButtonLensLaunch.availableEntry(state.hostContext) == null) return chain.proceed();
+            int replacement = id == state.colorId ? R.drawable.action_lens_color : R.drawable.action_lens_tab;
+            return state.moduleResources.getDrawableForDensity(replacement, (int) chain.getArg(1), null);
+        });
+        int intentIndex = binding.remoteLaunch ? 1 : 0;
+        hooks.install(binding.launch, chain -> {
+            Intent intent = (Intent) chain.getArg(intentIndex);
+            if (intent == null || !state.enabled()) return chain.proceed();
+            Context context;
+            if (binding.remoteLaunch) {
+                if (!ActionButtonLensBinding.matchesRemote(intent)) return chain.proceed();
+                context = (Context) chain.getArg(0);
+            } else {
+                if (!ActionButtonLensBinding.SCENE.equals(chain.getArg(1))
+                        || !ActionButtonLensBinding.SCANNER.equals(chain.getArg(2))
+                        || !ActionButtonLensBinding.ACTION.equals(intent.getAction())) return chain.proceed();
+                context = binding.context(chain.getThisObject());
+            }
+            Intent lens = ActionButtonLensLaunch.destination(intent, context);
+            if (lens == null) return chain.proceed();
+            Object[] args = chain.getArgs().toArray();
+            args[intentIndex] = lens;
+            if (!binding.remoteLaunch) args[2] = ActionButtonLensLaunch.PACKAGE;
+            return chain.proceed(args);
+        });
+        for (int i = 6; i < found.size(); i++) hooks.deoptimize(found.get(i));
+        hooks.info("ACTION LENS native scanner destination and resources installed");
+    }
+
+    /**
+     * 16 has no scanner scene: only the camera keymagic launch exists, so the hook swaps its
+     * destination intent and package; hint, label and icon presentation stay native.
+     */
+    private static void installKeyMagic(HookInstaller hooks, Method launcher,
+            ActionButtonLensHooks state) throws ReflectiveOperationException {
+        state.iconless = true;
+        Field context = ActionButtonLensBinding.uniqueContextField(launcher.getDeclaringClass());
+        context.setAccessible(true);
+        hooks.install(launcher, chain -> {
+            Intent intent = (Intent) chain.getArg(1);
+            if (!state.enabled() || !ActionButtonLensBinding.matchesKeyMagic(intent)) return chain.proceed();
+            Context owner = (Context) context.get(chain.getThisObject());
+            Intent lens = ActionButtonLensLaunch.destination(intent, owner);
+            if (lens == null) return chain.proceed();
+            Object[] args = chain.getArgs().toArray();
+            args[1] = lens;
+            args[2] = ActionButtonLensLaunch.PACKAGE;
+            // The camera-secure rewrite inside the launcher is keyed on the package argument.
+            return chain.proceed(args);
+        });
+        hooks.info("ACTION LENS 16 camera keymagic destination installed");
+    }
+
     private void prepare(Context context) throws Exception {
+        if (iconless) { ready = true; return; }
         // Lens may be hidden before first unlock; only resources determine readiness here.
         Resources resources = context.getResources();
         colorId = resources.getIdentifier("ac_ocrscanner_middle_icon", "drawable", ActionButtonLensBinding.PACKAGE);

@@ -24,6 +24,7 @@ import io.github.zopulus.coogle.migration.AssistantRuntime.SECURE_ASSISTANT_TUTO
 import io.github.zopulus.coogle.migration.AssistantRuntime.INVOCATION_TYPE_GESTURE_CORNER_ASSISTANT
 import io.github.zopulus.coogle.migration.AssistantRuntime.INVOCATION_TYPE_POWER_BUTTON_LONG_PRESS
 import io.github.zopulus.coogle.migration.AssistantRuntime.INVOCATION_TYPE_CIRCLE_TO_SEARCH
+import io.github.zopulus.coogle.migration.AssistantRuntime.INVOCATION_TYPE_CIRCLE_TO_SEARCH_16
 import io.github.zopulus.coogle.migration.AssistantRuntime.INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE
 import io.github.zopulus.coogle.migration.AssistantRuntime.findContext
 import io.github.zopulus.coogle.migration.AssistantRuntime.findSystemContext
@@ -139,7 +140,12 @@ internal object AssistantSystemUiHooks {
                 runCatching {
                     val activityManager = XposedHelpers.findField(assistManagerClass, "mActivityManager")
                     require(ActivityManager::class.java.isAssignableFrom(activityManager.type))
-                    XposedBridge.hookAllInterceptors(assistManagerClass, "startAssist\$1") { chain ->
+                    // 17 routes through the startAssist lambda; 16 names the entry directly.
+                    // Hook exactly one to keep the route frame stack balanced.
+                    val targetName = sequenceOf("startAssist\$1", "startAssist")
+                        .firstOrNull { name -> assistManagerClass.declaredMethods.any { it.name == name } }
+                        ?: throw NoSuchMethodException("no startAssist entry on ${assistManagerClass.name}")
+                    XposedBridge.hookAllInterceptors(assistManagerClass, targetName) { chain ->
                         val firstArg = chain.args.firstOrNull()
                         val enabled = isEnabledNativeInvocation(firstArg)
                         val frames = nativeAssistantRouteFrames.get()
@@ -150,7 +156,8 @@ internal object AssistantSystemUiHooks {
                             if (enabled && firstArg is Bundle) {
                                 val type = firstArg.getInt("invocation_type", 0)
                                 if (type == INVOCATION_TYPE_CIRCLE_TO_SEARCH ||
-                                    type == INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE) {
+                                    type == INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE ||
+                                    type == INVOCATION_TYPE_CIRCLE_TO_SEARCH_16) {
                                     if (type == INVOCATION_TYPE_CIRCLE_TO_SEARCH &&
                                         NativeCircleStart.usesDomesticBridge && NativeCircleStart.isGestureNavigation()) {
                                         val context = systemContext ?: findSystemContext()
@@ -218,6 +225,7 @@ internal object AssistantSystemUiHooks {
 
             INVOCATION_TYPE_CIRCLE_TO_SEARCH,
             INVOCATION_TYPE_CIRCLE_TO_SEARCH_ALTERNATE,
+            INVOCATION_TYPE_CIRCLE_TO_SEARCH_16,
             -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) &&
                 isGestureCircleToSearchEnabled(context)
 

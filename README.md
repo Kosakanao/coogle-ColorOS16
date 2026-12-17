@@ -1,6 +1,6 @@
 # Coogle
 
-让国行版ColorOS更加Google，仅适配ColorOS17。
+让国行版ColorOS更加Google，适配ColorOS 16 / 17。
 
 ## 功能
 

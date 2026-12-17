@@ -10,9 +10,14 @@ for package in com.android.hotwordenrollment.xgoogle com.android.hotwordenrollme
 done
 # BOOT_COMPLETED updates existing models but does not create the initial model.
 # Initialize only the verified Chinese locale, and never replace an existing id 101.
-set -o pipefail
-model=$(dumpsys -t 10 voiceinteraction | sed -nE '/keyphrase_id: 101([^0-9]|$)/p') || exit 1
-if [ -z "$model" ]; then
+# Some ColorOS 16 builds reject dumpsys' timeout option. Keep the query narrow,
+# but retry without that option before treating the service as unavailable.
+state=$(dumpsys -t 10 voiceinteraction 2>/dev/null || true)
+case "$state" in
+    *VOICE\ INTERACTION*|*VoiceInteractionManagerService*|*keyphrase_id:*) ;;
+    *) state=$(dumpsys voiceinteraction 2>/dev/null) || exit 1 ;;
+esac
+if ! printf '%s\n' "$state" | grep -q 'keyphrase_id: 101'; then
     am start-foreground-service --user 0 \
         -n com.android.hotwordenrollment.xgoogle/.EnrollmentForegroundIntentService \
         -a com.android.intent.action.MANAGE_VOICE_KEYPHRASES \

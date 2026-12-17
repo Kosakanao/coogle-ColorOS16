@@ -1,25 +1,29 @@
 package io.github.zopulus.coogle;
 
-/** The only platform eligibility requirement is ColorOS major version 17. */
-final class SystemCompatibility {
-    private static final boolean COLOR_OS_17 = checkColorOs17();
+import java.util.regex.Pattern;
+
+/** Shared platform eligibility for the supported ColorOS 16 and 17 hook routes. */
+public final class SystemCompatibility {
+    private static final Pattern COLOR_OS_VERSION = Pattern.compile(
+            "(?i)^V?(?:16|17)(?:\\.[0-9]+)*(?:(?:[_-][A-Za-z0-9][A-Za-z0-9().-]*)|(?:\\([A-Za-z0-9.-]+\\)))?$");
 
     private SystemCompatibility() { }
 
-    static boolean isColorOs17() {
-        return COLOR_OS_17;
-    }
-
-    private static boolean checkColorOs17() {
+    public static boolean isSupportedColorOs() {
         try {
-            var get = Class.forName("android.os.SystemProperties").getMethod("get", String.class);
-            String version = (String) get.invoke(null, "ro.build.version.oplusrom");
-            if (version == null || version.isEmpty()) {
-                version = (String) get.invoke(null, "ro.build.version.oplusrom.display");
-            }
-            return version != null && version.trim().matches("(?i)V?17(?:\\.[0-9]+)*");
+            Class<?> properties = Class.forName("android.os.SystemProperties");
+            String version = (String) properties.getMethod("get", String.class)
+                    .invoke(null, "ro.build.version.oplusrom");
+            if (version != null && !version.trim().isEmpty()) return matchesVersion(version);
+            String display = (String) properties.getMethod("get", String.class)
+                    .invoke(null, "ro.build.version.oplusrom.display");
+            return matchesVersion(display);
         } catch (ReflectiveOperationException | RuntimeException failure) {
             return false;
         }
+    }
+
+    static boolean matchesVersion(String value) {
+        return value != null && COLOR_OS_VERSION.matcher(value.trim()).matches();
     }
 }

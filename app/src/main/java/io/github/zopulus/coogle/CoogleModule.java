@@ -11,7 +11,7 @@ public final class CoogleModule extends XposedModule {
 
     @Override public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
         processName = param.getProcessName();
-        if (!SystemCompatibility.isColorOs17() || isIgnoredSubprocess(processName)) return;
+        if (!SystemCompatibility.isSupportedColorOs() || isIgnoredSubprocess(processName)) return;
         MigrationEntry.attach(this);
         try { FeatureConfig.attach(getRemotePreferences(FeatureConfig.GROUP)); }
         catch (Throwable failure) { hooks.error("Configuration unavailable; verified defaults retained",failure); }
@@ -20,7 +20,7 @@ public final class CoogleModule extends XposedModule {
     }
 
     @Override public void onSystemServerStarting(XposedModuleInterface.SystemServerStartingParam param) {
-        if (!SystemCompatibility.isColorOs17()) return;
+        if (!SystemCompatibility.isSupportedColorOs()) return;
         MigrationEntry.hookSystem(param.getClassLoader());
         SearchBarFeatureHook.install(hooks, param.getClassLoader());
         SignalModelHooks.install(hooks, param.getClassLoader());
@@ -29,7 +29,7 @@ public final class CoogleModule extends XposedModule {
 
     @Override public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         String packageName = param.getPackageName();
-        if (!SystemCompatibility.isColorOs17() || isIgnoredSubprocess(processName)) return;
+        if (!SystemCompatibility.isSupportedColorOs() || isIgnoredSubprocess(processName)) return;
         ApplicationInfo appInfo = param.getApplicationInfo();
         ClassLoader loader = param.getClassLoader();
         switch (packageName) {

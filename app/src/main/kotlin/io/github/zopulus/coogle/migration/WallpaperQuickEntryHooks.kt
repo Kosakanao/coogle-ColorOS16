@@ -20,16 +20,28 @@ internal object WallpaperQuickEntryHooks {
         Collections.synchronizedSet(Collections.newSetFromMap(WeakHashMap<Class<*>, Boolean>()))
     private val entryIds = listOf("assistant", "wallet", "qr_code_scanner", "home")
 
+    /** Plugin classes are obfuscated per firmware: 17 keeps d1/i5 names, 16 uses a1/b/u4. */
+    private class PluginBinding(val manager: String, val model: String, val callback: String)
+
+    private val pluginBindings = listOf(
+        PluginBinding("d1.c", "d1.a", "b.j"),
+        PluginBinding("a1.c", "a1.b", "b.g"),
+    )
+
     fun install(loader: ClassLoader) {
-        if (ModernReflect.findClassIfExists("d1.c", loader) != null) {
-            bind(loader)
+        for (binding in pluginBindings) {
+            if (ModernReflect.findClassIfExists(binding.manager, loader) != null) {
+                bind(loader, binding)
+            }
         }
         if (!loaderHookInstalled.compareAndSet(false, true)) return
         BaseDexClassLoader::class.java.declaredConstructors.forEach { constructor ->
             ModernHookBridge.hookInterceptor(constructor) { chain ->
                 val result = chain.proceed()
                 if (chain.args.any { it is String && it.contains("KeyguardClockBase") }) {
-                    (chain.thisObject as? ClassLoader)?.let(::bind)
+                    (chain.thisObject as? ClassLoader)?.let { pluginLoader ->
+                        for (binding in pluginBindings) bind(pluginLoader, binding)
+                    }
                 }
                 result
             }
@@ -37,12 +49,12 @@ internal object WallpaperQuickEntryHooks {
     }
 
     @Synchronized
-    private fun bind(loader: ClassLoader): Boolean {
+    private fun bind(loader: ClassLoader, binding: PluginBinding): Boolean {
         return runCatching {
-            val manager = ModernReflect.findClass("d1.c", loader)
+            val manager = ModernReflect.findClass(binding.manager, loader)
             if (manager in boundManagerClasses) return true
-            val model = ModernReflect.findClass("d1.a", loader)
-            val callbackType = ModernReflect.findClass("b.j", loader)
+            val model = ModernReflect.findClass(binding.model, loader)
+            val callbackType = ModernReflect.findClass(binding.callback, loader)
             val constructor = manager.getDeclaredConstructor(Context::class.java, Context::class.java, callbackType)
             val modelConstructor = model.getDeclaredConstructor(String::class.java, String::class.java,
                 Int::class.javaPrimitiveType, String::class.java, String::class.java, String::class.java,

@@ -63,7 +63,7 @@ final class AppDexTargets implements AutoCloseable {
             case FeaturePolicy.LENS -> feature + ".controllers-v8";
             case FeaturePolicy.CAMERA_LENS -> feature + ".native-v1";
             case FeaturePolicy.ANDROID_AUTO -> feature + ".wireless-v1";
-            case ActionButtonLensBinding.CACHE_FEATURE -> feature;
+            case ActionButtonLensBinding.CACHE_FEATURE, ActionButtonLensBinding.CACHE_FEATURE_16 -> feature;
             default -> throw new IllegalArgumentException("Unsupported dynamic feature");
         };
         List<Method> cached = cachedMethods(feature, cacheKey);
@@ -135,6 +135,7 @@ final class AppDexTargets implements AutoCloseable {
             case FeaturePolicy.CAMERA_LENS -> findCameraLens();
             case FeaturePolicy.ANDROID_AUTO -> findAndroidAutoSettings();
             case ActionButtonLensBinding.CACHE_FEATURE -> findActionButtonLens();
+            case ActionButtonLensBinding.CACHE_FEATURE_16 -> findActionButtonLens16();
             default -> throw new IllegalArgumentException("Unsupported dynamic feature");
         };
         if (methods.isEmpty()) {
@@ -203,6 +204,7 @@ final class AppDexTargets implements AutoCloseable {
 
     private static boolean valid(String feature, List<Method> methods) {
         if (ActionButtonLensBinding.CACHE_FEATURE.equals(feature)) return ActionButtonLensBinding.valid(methods);
+        if (ActionButtonLensBinding.CACHE_FEATURE_16.equals(feature)) return ActionButtonLensBinding.valid16(methods);
         if (FeaturePolicy.CAMERA_LENS.equals(feature))
             return CameraLensBinding.valid(methods);
         if (FeaturePolicy.ANDROID_AUTO.equals(feature))
@@ -290,6 +292,20 @@ final class AppDexTargets implements AutoCloseable {
             }
         }
         return availability;
+    }
+
+    /** 16: the camera scene dispatches through the generic quick-launch camera path. */
+    private List<Method> findActionButtonLens16() throws ReflectiveOperationException {
+        var scenes = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                .returnType("void").paramCount(1)
+                .usingStrings(List.of("longPressStartCamera currentScene = "))));
+        var launchers = bridge.findMethod(FindMethod.create().matcher(MethodMatcher.create()
+                .returnType("void").paramCount(3)
+                .paramTypes("java.lang.String", "android.content.Intent", "java.lang.String")
+                .usingStrings(List.of("quickLaunchCamera, type="))));
+        if (scenes.size() != 1 || launchers.size() != 1) return List.of();
+        Method launcher = launchers.get(0).getMethodInstance(loader);
+        return ActionButtonLensBinding.valid16(List.of(launcher)) ? List.of(launcher) : List.of();
     }
 
     private List<Method> findCameraLens() throws ReflectiveOperationException {

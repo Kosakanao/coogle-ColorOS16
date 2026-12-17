@@ -10,10 +10,14 @@ import java.util.List;
 /** Only the scanner destination changes; key dispatch and SpruceLauncher remain native. */
 final class ActionButtonLensBinding {
     static final String CACHE_FEATURE = "action-button.lens-v5";
+    /** 16 replaced the scanner scene with a camera keymagic launch; only the destination swaps. */
+    static final String CACHE_FEATURE_16 = "action-button.lens16-v1";
     static final String PACKAGE = "com.oplus.gesture";
     static final String SCANNER = "com.coloros.ocrscanner";
     static final String SCENE = "ocrscanner";
     static final String ACTION = "coloros.ocrscanner.intent.action.OSEE";
+    static final String CAMERA = "com.oplus.camera";
+    static final String KEYMAGIC = "com.oplus.camera.feature.keymagic.KeyMagicService";
     final Method label, launch, availability, shortPress;
     private final Method hintFactory, hint;
     private final Field context;
@@ -81,5 +85,33 @@ final class ActionButtonLensBinding {
     static boolean matchesRemote(Intent intent) {
         return SCANNER.equals(intent.getPackage()) && ACTION.equals(intent.getAction())
                 && intent.getBooleanExtra("android_action_key_launch_type", false);
+    }
+
+    /** The single instance Context field of the dispatch class carries the launch context. */
+    static Field uniqueContextField(Class<?> type) throws ReflectiveOperationException {
+        Field found = null;
+        for (Field field : type.getDeclaredFields()) {
+            if (field.getType() != Context.class || Modifier.isStatic(field.getModifiers())) continue;
+            if (found != null) throw new NoSuchFieldException("Ambiguous action button context");
+            found = field;
+        }
+        if (found == null) throw new NoSuchFieldException("Action button context missing");
+        return found;
+    }
+
+    /** 16 dispatches the camera scene through the generic keymagic service component. */
+    static boolean matchesKeyMagic(Intent intent) {
+        return intent != null && intent.getComponent() != null
+                && CAMERA.equals(intent.getComponent().getPackageName())
+                && KEYMAGIC.equals(intent.getComponent().getClassName());
+    }
+
+    /** 16 binds only the camera quick-launch dispatcher; no hint, label or icon hooks exist. */
+    static boolean valid16(List<Method> targets) {
+        if (targets.size() != 1) return false;
+        Method launcher = targets.get(0);
+        return launcher.getReturnType() == void.class && !Modifier.isStatic(launcher.getModifiers())
+                && List.of(launcher.getParameterTypes()).equals(List.of(String.class, Intent.class, String.class))
+                && launcher.getDeclaringClass() != null;
     }
 }
