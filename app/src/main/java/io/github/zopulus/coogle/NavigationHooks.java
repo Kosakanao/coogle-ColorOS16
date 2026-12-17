@@ -36,13 +36,15 @@ final class NavigationHooks {
                 controller.getDeclaredMethod("init");
                 companion.getDeclaredMethod("e", int.class, Context.class);
             } catch (ReflectiveOperationException renamed) {
-                NavigationBinding binding = targets.resolveNavigation();
-                if (binding != null) {
+                try {
+                    installColorOs16(hooks, loader);
+                    return;
+                } catch (ReflectiveOperationException unsupported16) {
+                    NavigationBinding binding = targets.resolveNavigation();
+                    if (binding == null) throw new NoSuchMethodException("Native navigation path not uniquely found");
                     installRenamed(hooks, binding);
                     return;
                 }
-                installColorOs16(hooks, loader);
-                return;
             }
             // Only these methods change behavior. Native event handlers and dispatch remain original.
             hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
@@ -99,7 +101,8 @@ final class NavigationHooks {
                 || Modifier.isAbstract(supported.getModifiers()))
             throw new NoSuchMethodException("Incompatible native navigation handle gate");
         controller.getDeclaredMethod("init");
-        companion.getDeclaredMethod("e", int.class, Context.class);
+        // ColorOS 16's dispatch companion exposes a(int, Context) rather than 17's e(int, Context);
+        // no companion entry method is required for the named observer route.
         hooks.install(circle, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
         hooks.install(hidden, chain -> FeatureConfig.enabled(FeaturePolicy.NAVIGATION) ? true : chain.proceed());
         try {
